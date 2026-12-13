@@ -19,8 +19,9 @@
 // everywhere; only the speed differs.
 //
 // XTS provides confidentiality but no authentication, and does not implement
-// ciphertext stealing, so each sector must be a multiple of 16 bytes. It is
-// intended for disk-sector encryption only.
+// ciphertext stealing, so each sector must be a multiple of 16 bytes and at
+// most 2^20 blocks (SP 800-38E). It is intended for disk-sector encryption
+// only.
 package xts
 
 import (
@@ -28,6 +29,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"reflect"
 	"sync"
 )
 
@@ -100,14 +102,14 @@ func NewCipherAllowEqualKeys(cipherFunc func([]byte) (cipher.Block, error), key 
 
 // Encrypt encrypts a sector of plaintext into ciphertext using the given sector
 // number as the XTS tweak. ciphertext and plaintext must overlap entirely or
-// not at all, and len(plaintext) must be a non-zero multiple of 16 bytes.
+// not at all, and len(plaintext) must be a multiple of 16 bytes, at most 2^20
+// blocks (SP 800-38E). An empty plaintext is a no-op. Violating any of these
+// panics.
 func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
 	if len(ciphertext) < len(plaintext) {
 		panic("xts: ciphertext is smaller than plaintext")
 	}
-	if len(plaintext)%blockSize != 0 {
-		panic("xts: plaintext is not a multiple of the block size")
-	}
+	checkUnit(ciphertext, plaintext)
 
 	// The negated form leaves no statement that only one kind of
 	// architecture reaches: the generic build's coverage floor is 100% too.
@@ -124,9 +126,7 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 	if len(plaintext) < len(ciphertext) {
 		panic("xts: plaintext is smaller than ciphertext")
 	}
-	if len(ciphertext)%blockSize != 0 {
-		panic("xts: ciphertext is not a multiple of the block size")
-	}
+	checkUnit(plaintext, ciphertext)
 
 	if !c.decAccel(plaintext, ciphertext, sectorNum) {
 		tweak := c.tweak(sectorNum)
@@ -155,11 +155,17 @@ func (c *Cipher) sectors(dst, src []byte, sectorSize int, first uint64, encrypt 
 	if sectorSize <= 0 || sectorSize%blockSize != 0 {
 		panic("xts: sector size is not a positive multiple of the block size")
 	}
+	if sectorSize > maxUnitSize {
+		panic("xts: sector size is longer than 2^20 blocks (SP 800-38E)")
+	}
 	if len(src)%sectorSize != 0 {
 		panic("xts: data is not a whole number of sectors")
 	}
 	if len(dst) < len(src) {
 		panic("xts: output is smaller than input")
+	}
+	if inexactOverlap(dst[:len(src)], src) {
+		panic("xts: invalid buffer overlap")
 	}
 	if !c.sectorsAccel(dst, src, sectorSize, first, encrypt) {
 		for i := 0; i < len(src); i += sectorSize {
@@ -172,6 +178,41 @@ func (c *Cipher) sectors(dst, src []byte, sectorSize int, first uint64, encrypt 
 		}
 	}
 }
+
+// maxUnitSize is the largest data unit NIST SP 800-38E allows: 2^20 blocks.
+const maxUnitSize = 1 << 20 * blockSize
+
+// checkUnit refuses what the standard or the implementation cannot process:
+// a data unit that is not a whole number of blocks or is longer than 2^20
+// blocks (SP 800-38E section 5.1), and a dst that overlaps src other than
+// exactly. An empty data unit is a no-op, as in x/crypto/xts (the standard
+// asks for at least one block; this package is its drop-in). The portable path
+// would otherwise write a ciphertext that does not decrypt, silently, where
+// the accelerated path happens to be correct; x/crypto/xts panics here.
+func checkUnit(dst, src []byte) {
+	if len(src)%blockSize != 0 {
+		panic("xts: data unit is not a multiple of the block size")
+	}
+	if len(src) > maxUnitSize {
+		panic("xts: data unit is longer than 2^20 blocks (SP 800-38E)")
+	}
+	if inexactOverlap(dst[:len(src)], src) {
+		panic("xts: invalid buffer overlap")
+	}
+}
+
+// inexactOverlap reports whether x and y share memory without starting at the
+// same byte.
+func inexactOverlap(x, y []byte) bool {
+	if len(x) == 0 || len(y) == 0 || &x[0] == &y[0] {
+		return false
+	}
+	xs, ys := addr(&x[0]), addr(&y[0])
+	return xs < ys+uintptr(len(y)) && ys < xs+uintptr(len(x))
+}
+
+// addr is the address of a byte, without package unsafe.
+func addr(p *byte) uintptr { return reflect.ValueOf(p).Pointer() }
 
 // tweakPool holds tweak buffers for the portable path. A tweak on the stack
 // escapes to the heap through the cipher.Block call that encrypts it -- one
