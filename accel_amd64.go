@@ -33,7 +33,7 @@ func encTweaks8(p *[8 * blockSize]byte, enc *byte, rounds int) {
 }
 
 // xtsDecSectorAsm decrypts p in place using AES-XTS (AES-NI). dec is the
-// AESDEC-ready schedule built by expandDec.
+// AESDEC-ready schedule built by aeskeys.ExpandDecrypt.
 //
 //go:noescape
 func xtsDecSectorAsm(p []byte, dec *byte, rounds int, tweak *byte)

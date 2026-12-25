@@ -66,14 +66,14 @@ None of these allocate (`TestNoAllocPerSector`). On amd64 and arm64 the tweak is
 ## Guarantees
 
 - **Byte-identical output** to `golang.org/x/crypto/xts` on every architecture, verified in CI against `x/crypto` as a reference oracle.
-- **CGO=0, no `unsafe` in the API surface, no external deps** beyond `golang.org/x/sys/cpu` (AES-NI feature detection) and `golang.org/x/crypto` (test-only cross-check).
+- **CGO=0, no `unsafe` in the API surface, no external deps** beyond [go-encryptions/aeskeys](https://github.com/go-encryptions/aeskeys), `golang.org/x/sys/cpu` (AES-NI feature detection) and `golang.org/x/crypto` (test-only cross-check).
 - **All six 64-bit Go targets** — amd64, arm64, riscv64, loong64, ppc64le and big-endian s390x — are built and tested in CI (native + QEMU), with a 100%-of-statements coverage gate.
 
 ## Limits and refusals
 
 - A data unit (one `Encrypt`/`Decrypt` call, or one sector of `EncryptSectors`/`DecryptSectors`) is at most 2^20 blocks, 16 MiB (NIST SP 800-38E); a longer one panics. An empty unit is a no-op, as in `x/crypto/xts`.
 - `dst` and `src` must overlap entirely or not at all; any other overlap panics, on every architecture (`x/crypto/xts` does the same).
-- The AES key schedule computes the S-box arithmetically instead of by table lookup, so key expansion has no secret-dependent memory access.
+- The AES key schedule, from [go-encryptions/aeskeys](https://github.com/go-encryptions/aeskeys), computes the S-box arithmetically instead of by table lookup, so key expansion has no secret-dependent memory access.
 - Ciphertext stealing (partial last block) and 128-bit tweaks are not implemented.
 
 ## Verification

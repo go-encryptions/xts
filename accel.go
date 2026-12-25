@@ -6,7 +6,16 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/binary"
+
+	"github.com/go-encryptions/aeskeys"
 )
+
+// schedule runs an aeskeys expansion and cuts the array to the schedule's size.
+func schedule(expand func(*[aeskeys.MaxSize]byte, []byte) int, key []byte) []byte {
+	a := new([aeskeys.MaxSize]byte)
+	rounds := expand(a, key)
+	return a[:16*(rounds+1)]
+}
 
 // trySetupAccel enables the fused assembly kernel for this cipher when the
 // architecture supports it (accelAvailable), the caller passed AES
@@ -16,9 +25,9 @@ import (
 func (c *Cipher) trySetupAccel(cipherFunc func([]byte) (cipher.Block, error), key []byte) bool {
 	dataKey := key[:len(key)/2]
 	if accelAvailable && isAESKeyLen(len(dataKey)) && isAESCipher(cipherFunc, key) {
-		c.enc = expandEnc(dataKey)
-		c.dec = expandDec(dataKey)
-		c.tenc = expandEnc(key[len(key)/2:])
+		c.enc = schedule(aeskeys.Expand, dataKey)
+		c.dec = schedule(aeskeys.ExpandDecrypt, dataKey)
+		c.tenc = schedule(aeskeys.Expand, key[len(key)/2:])
 		c.rounds = len(dataKey)/4 + 6
 		return true
 	}
